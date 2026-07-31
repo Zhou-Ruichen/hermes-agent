@@ -148,21 +148,16 @@ def _get_service_pids() -> set:
     if is_macos():
         try:
             label = get_launchd_label()
-            result = subprocess.run(
-                ["launchctl", "list", label],
-                capture_output=True,
-                text=True, encoding='utf-8', errors='replace',
-                timeout=5,
-            )
-            if result.returncode == 0:
+            service_listed, output = _query_launchd_service_status(label)
+            if service_listed:
                 # Try plist format first (macOS 26+): "PID" = <N>;
-                pid = _parse_launchd_pid_from_list_output(result.stdout)
+                pid = _parse_launchd_pid_from_list_output(output)
                 if pid is not None and pid > 0:
                     pids.add(pid)
                 else:
                     # Fall back to legacy tab-separated format:
                     # "PID\tStatus\tLabel"
-                    for line in result.stdout.strip().splitlines():
+                    for line in output.strip().splitlines():
                         parts = line.split()
                         if len(parts) >= 3 and parts[2] == label:
                             try:
@@ -1269,12 +1264,12 @@ def _parse_launchd_pid_from_list_output(output: str) -> int | None:
         stripped = line.strip()
         parts = stripped.split("=", 1)
         if len(parts) == 2 and parts[0].strip().strip('"').lower() == "pid":
-                val = parts[1].strip().rstrip(";").strip('"')
-                try:
-                    pid = int(val)
-                    return pid if pid > 0 else None
-                except ValueError:
-                    return None
+            val = parts[1].strip().rstrip(";").strip('"')
+            try:
+                pid = int(val)
+                return pid if pid > 0 else None
+            except ValueError:
+                return None
     return None
 
 
@@ -1300,7 +1295,7 @@ def _query_launchd_service_status(label: str | None = None) -> tuple[bool, str]:
                 text=True, encoding='utf-8', errors='replace',
                 timeout=10,
             )
-    except subprocess.TimeoutExpired:
+    except (FileNotFoundError, subprocess.TimeoutExpired):
         return False, ""
     return result.returncode == 0, result.stdout
 
