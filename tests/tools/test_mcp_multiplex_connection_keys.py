@@ -245,6 +245,46 @@ def test_owner_reload_reregisters_profiles_that_adopted_its_connection(two_profi
     assert disc.get_mcp_status({"x": cfg})[0]["status"] == "connected"
 
 
+def test_discovery_summary_counts_newly_adopted_connection(two_profiles, monkeypatch, caplog):
+    from tools import mcp_tool_discovery as disc, mcp_tool_handlers as handlers
+    from tools import mcp_tool_registration as reg
+
+    cfg = {"url": "https://mcp.example/x", "headers": {"Authorization": "Bearer shared"}}
+    two_profiles("a")
+    server = _server("x", cfg)
+    disc._adopt_server("x", server)
+    server._registered_tool_names = reg._register_server_tools("x", server, cfg)
+
+    two_profiles("b")
+    monkeypatch.setattr(disc._config, "_load_mcp_config", lambda: {"x": cfg})
+    monkeypatch.setattr(disc, "_acquire_discovery_lock_with_retry", lambda: None)
+    with caplog.at_level("INFO", logger="tools.mcp_tool"):
+        assert disc.discover_mcp_tools() == ["mcp__x__t"]
+
+    assert handlers._make_check_fn("x")()
+    assert disc.get_mcp_status({"x": cfg})[0]["status"] == "connected"
+    assert "MCP: 1 tool(s) from 1 server(s)" in caplog.text
+    assert "failed" not in caplog.text
+
+
+def test_discovery_summary_does_not_count_unadopted_connection(two_profiles):
+    from tools import mcp_tool_discovery as disc, mcp_tool_handlers as handlers
+    from tools import mcp_tool_registration as reg
+
+    cfg = {"url": "https://mcp.example/x", "headers": {"Authorization": "Bearer A"}}
+    two_profiles("a")
+    server = _server("x", cfg)
+    disc._adopt_server("x", server)
+    server._registered_tool_names = reg._register_server_tools("x", server, cfg)
+
+    two_profiles("b")
+    other_cfg = dict(cfg, headers={"Authorization": "Bearer B"})
+    assert reg.register_connected_into_current_scope({"x": other_cfg}) == 0
+    assert not handlers._make_check_fn("x")()
+    assert disc._connected_summary(["x"]) == (
+        0, 0, [("x", "not attempted (in retry cooldown)")])
+
+
 def test_untrusted_adopter_of_a_full_profiles_connection_keeps_its_own_trust_gate(two_profiles, monkeypatch):
     """Trust is the consuming profile's policy: adopting A's ``trust: full`` connection must not let
     B's ``trust: untrusted`` write-capable call skip approval."""
